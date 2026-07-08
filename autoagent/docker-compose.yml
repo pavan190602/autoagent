@@ -1,0 +1,61 @@
+# AutoAgent — full production-style stack
+#   docker compose up --build
+# Dashboard: http://localhost:3000   API: http://localhost:8000/docs   MLflow: http://localhost:5000
+services:
+  api:
+    build: ./backend
+    environment: &backend_env
+      DATABASE_URL: postgresql+psycopg2://autoagent:autoagent@postgres:5432/autoagent
+      REDIS_URL: redis://redis:6379/0
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      ARTIFACT_DIR: /srv/artifacts
+      CHROMA_DIR: /srv/artifacts/chroma
+      OPTUNA_TRIALS: ${OPTUNA_TRIALS:-15}
+    volumes:
+      - artifacts:/srv/artifacts
+    ports: ["8000:8000"]
+    depends_on: [postgres, redis]
+
+  worker:
+    build: ./backend
+    command: python -m app.worker
+    environment: *backend_env
+    volumes:
+      - artifacts:/srv/artifacts
+    depends_on: [postgres, redis, mlflow]
+
+  frontend:
+    build: ./frontend
+    ports: ["3000:80"]
+    depends_on: [api]
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: autoagent
+      POSTGRES_PASSWORD: autoagent
+      POSTGRES_DB: autoagent
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U autoagent"]
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v2.16.2
+    command: mlflow server --host 0.0.0.0 --port 5000 --backend-store-uri sqlite:///mlflow.db --artifacts-destination /mlruns
+    volumes:
+      - mlruns:/mlruns
+    ports: ["5000:5000"]
+
+volumes:
+  pgdata:
+  artifacts:
+  mlruns:
